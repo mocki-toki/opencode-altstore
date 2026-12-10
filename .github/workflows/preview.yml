@@ -1,0 +1,177 @@
+name: Publish OpenCode Preview
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: opencode-preview
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    if: github.ref_name == github.event.repository.default_branch && vars.OPENCODE_IOS_BASE_SHA != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.upstream.outputs.commit }}
+      fingerprint: ${{ steps.upstream.outputs.fingerprint }}
+      previous: ${{ steps.upstream.outputs.previous }}
+      number: ${{ steps.upstream.outputs.number }}
+      changed: ${{ steps.upstream.outputs.changed }}
+    steps:
+      - name: Pin dev and compare the build inputs
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: ${{ vars.OPENCODE_IOS_BASE_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
+          upstream=anomalyco/opencode-mobile
+          commit=$(gh api "repos/$upstream/git/ref/heads/dev" --jq .object.sha)
+          ancestor=$(gh api "repos/$upstream/compare/$BASELINE...$commit" --jq .merge_base_commit.sha)
+          [[ "$ancestor" == "$BASELINE" ]]
+          tree=$(gh api "repos/$upstream/git/trees/$commit")
+          ios=$(jq -er '.tree[]|select(.path=="ios" and .type=="tree")|.sha' <<< "$tree")
+          license=$(jq -er '.tree[]|select(.path=="LICENSE" and .type=="blob")|.sha' <<< "$tree")
+          fingerprint="$ios:$license"
+
+          previous=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 50 \
+            --json tagName --jq '[.[].tagName | select(startswith("opencode-preview-"))][0] // ""')
+          number=7
+          changed=true
+          if [[ -n "$previous" ]]; then
+            gh release download "$previous" --repo "$GITHUB_REPOSITORY" \
+              --pattern fingerprint.txt --pattern source.json --dir previous
+            prior_number=$(jq -er '.apps[] | select(.bundleIdentifier=="com.mockitoki.opencode.preview") | .versions[0].buildVersion' previous/source.json)
+            [[ "$prior_number" =~ ^[1-9][0-9]{0,3}$ ]]
+            number=$((prior_number + 1))
+            if [[ "$(cat previous/fingerprint.txt)" == "$fingerprint" ]]; then
+              changed=false
+            fi
+          fi
+          {
+            printf 'commit=%s\n' "$commit"
+            printf 'fingerprint=%s\n' "$fingerprint"
+            printf 'previous=%s\n' "$previous"
+            printf 'number=%s\n' "$number"
+            printf 'changed=%s\n' "$changed"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: scan
+    if: needs.scan.outputs.changed == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      BUILD_NUMBER: ${{ needs.scan.outputs.number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: anomalyco/opencode-mobile
+          ref: ${{ needs.scan.outputs.commit }}
+          path: upstream
+          persist-credentials: false
+      - name: Prepare Xcode
+        run: |
+          xcodebuild -version
+          if [[ "$(xcodebuild -showComponent MetalToolchain -json | jq -r .status)" != installed ]]; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+      - name: Build and verify the device IPA
+        run: ./build-preview.sh upstream "$BUILD_NUMBER"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: opencode-preview
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [scan, build]
+    if: always() && needs.scan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.build.result == 'success'
+        with:
+          name: opencode-preview
+          path: dist/
+      - name: Publish new assets, then stage the catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.scan.outputs.commit }}
+          FINGERPRINT: ${{ needs.scan.outputs.fingerprint }}
+          PREVIOUS: ${{ needs.scan.outputs.previous }}
+          BUILD_NUMBER: ${{ needs.scan.outputs.number }}
+          CHANGED: ${{ needs.scan.outputs.changed }}
+        run: |
+          set -euo pipefail
+          project=${GITHUB_REPOSITORY#*/}
+          base="https://$GITHUB_REPOSITORY_OWNER.github.io/$project"
+          mkdir -p dist site
+          if [[ -n "$PREVIOUS" ]]; then
+            gh release download "$PREVIOUS" --pattern source.json --dir dist
+          fi
+
+          if [[ "$CHANGED" == true ]]; then
+            tag="opencode-preview-$BUILD_NUMBER-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            ipa="OpenCode-Preview-$BUILD_NUMBER-${COMMIT:0:8}.ipa"
+            bundle_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+            (
+              cd dist
+              sha256sum --check "$ipa.sha256"
+            )
+            python3 update-source.py "dist/$ipa" "$base" "$(date -u +%FT%TZ)" --download-base-url "$bundle_url"
+            printf '%s\n' "$FINGERPRINT" > dist/fingerprint.txt
+            gh release create "$tag" "dist/$ipa" "dist/$ipa.sha256" dist/opencode-preview.png \
+              dist/source.json dist/NOTICES.txt dist/fingerprint.txt \
+              --draft --prerelease --target "$GITHUB_SHA" --title "OpenCode Preview $BUILD_NUMBER" \
+              --notes "Unofficial build from [OpenCode Mobile ${COMMIT:0:8}](https://github.com/anomalyco/opencode-mobile/commit/$COMMIT)."
+            gh release edit "$tag" --draft=false
+          else
+            gh release download "$PREVIOUS" --pattern opencode-preview.png --dir dist
+          fi
+
+          # A previous Pages deployment may have failed. Verify the current
+          # release and deploy it even when no new build is needed.
+          url=$(jq -er '.apps[] | select(.bundleIdentifier=="com.mockitoki.opencode.preview") | .versions[0].downloadURL' dist/source.json)
+          hash=$(jq -er '.apps[] | select(.bundleIdentifier=="com.mockitoki.opencode.preview") | .versions[0].sha256' dist/source.json)
+          curl --fail --silent --show-error --location --retry 4 --max-time 120 "$url" -o "$RUNNER_TEMP/published.ipa"
+          printf '%s  %s\n' "$hash" "$RUNNER_TEMP/published.ipa" | sha256sum --check
+          cp dist/source.json dist/opencode-preview.png site/
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: site
+
+  deploy:
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
