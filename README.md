@@ -55,7 +55,8 @@ verified on a real iPhone.
 `OPENCODE_IOS_BASE_SHA` repository variable. Once Upstream iOS has migrated, set
 it to the verified migration commit on `anomalyco/opencode-mobile:dev` and
 select **GitHub Actions** as the repository's Pages publishing source. Leave
-the variable unset to keep both manual and scheduled publications disabled.
+the variable unset to disable app builds. A manual run can still publish an
+empty catalog on Pages while there are no public releases.
 
 The workflow checks `dev` every day at 03:23 UTC and accepts manual runs. It
 pins the exact upstream SHA, builds on the Xcode 27 Apple Silicon runner only

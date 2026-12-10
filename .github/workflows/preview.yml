@@ -101,7 +101,10 @@ jobs:
 
   release:
     needs: [scan, build]
-    if: always() && needs.scan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    if: >-
+      always() &&
+      ((needs.scan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && vars.OPENCODE_IOS_BASE_SHA == ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -123,11 +126,27 @@ jobs:
           PREVIOUS: ${{ needs.scan.outputs.previous }}
           BUILD_NUMBER: ${{ needs.scan.outputs.number }}
           CHANGED: ${{ needs.scan.outputs.changed }}
+          BOOTSTRAP: ${{ needs.scan.result == 'skipped' }}
         run: |
           set -euo pipefail
           project=${GITHUB_REPOSITORY#*/}
           base="https://$GITHUB_REPOSITORY_OWNER.github.io/$project"
           mkdir -p dist site
+          if [[ "$BOOTSTRAP" == true ]]; then
+            published=$(gh release list --exclude-drafts --limit 1 --json tagName --jq length)
+            if [[ "$published" != 0 ]]; then
+              echo "An empty catalog must not replace a published release." >&2
+              exit 1
+            fi
+            jq -n '{
+              name: "Unofficial OpenCode Previews",
+              subtitle: "Device builds for AltStore Classic",
+              description: "Waiting for the first public OpenCode Preview build.",
+              apps: [],
+              news: []
+            }' > site/source.json
+            exit 0
+          fi
           if [[ -n "$PREVIOUS" ]]; then
             gh release download "$PREVIOUS" --pattern source.json --dir dist
           fi
