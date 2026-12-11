@@ -1,68 +1,40 @@
 # OpenCode Preview for AltStore Classic
 
-Local tools for building the iOS app from a pinned `anomalyco/opencode-mobile`
-commit. OpenCode Preview has its own bundle identifier
-(`com.mockitoki.opencode.preview`) and is not an official Anomaly build.
+[![AltStore Classic — Add Source](https://img.shields.io/badge/AltStore_Classic-Add_Source-35A56F?style=flat-square)](https://altstore.io/source/mocki-toki.github.io/opencode-altstore/source.json)
+[![Publish workflow](https://github.com/mocki-toki/opencode-altstore/actions/workflows/preview.yml/badge.svg)](https://github.com/mocki-toki/opencode-altstore/actions/workflows/preview.yml)
 
-## Build on a Mac
+Unofficial preview builds of [OpenCode Mobile](https://github.com/anomalyco/opencode-mobile) for iPhone. Install the preview alongside the App Store version and try experimental features such as switching between Build, Plan, and other primary agents in a session.
 
-Use a clean checkout and Xcode with the iOS device SDK. The first personal
-preview targets [PR #137](https://github.com/anomalyco/opencode-mobile/pull/137)
-at `8ef785cc7dec4c40e2d2c120013e2f46ea43d9e8` while the iOS migration is pending.
-Use a pinned `dev` commit once the migration has landed.
-Install Xcode's optional Metal Toolchain once with
-`xcodebuild -downloadComponent MetalToolchain` if it is missing.
+**[Add to AltStore](https://altstore.io/source/mocki-toki.github.io/opencode-altstore/source.json)** · **[Source JSON](https://mocki-toki.github.io/opencode-altstore/source.json)** · **[Releases](https://github.com/mocki-toki/opencode-altstore/releases)**
 
-```sh
-./build-preview.sh /path/to/opencode-mobile 5
-```
+> [!NOTE]
+> The public source can be added now. It will list OpenCode Preview after the first build ships from the [upstream iOS migration](https://github.com/anomalyco/opencode-mobile/pull/137).
 
-Artifacts go to `dist/`. The package is ad-hoc signed before AltStore signs it
-with your own account. The build uses the committed Swift package pins and
-allows their build macros for this invocation without changing global Xcode
-preferences. It leaves `APP_STORE` off, so **Settings →
-Experimental → Agent Selection** enables Build/Plan in the composer. It does
-not use the upstream push relay or feedback credentials. Extensions are bundled
-without the upstream signing capabilities; shared storage and system
-integrations have not been verified for this distribution.
+## Install on iPhone
 
-## Stage a source
+Requires **iOS 26+**, **AltStore Classic**, and an OpenCode V2 server.
 
-Copy the IPA and `opencode-preview.png` to an HTTPS directory that the iPhone can
-reach. Run the command locally and publish the resulting `source.json` last:
+1. Open **Add to AltStore** on your iPhone. You can also paste the **Source JSON** URL into **AltStore Classic → Sources → +**.
+2. Once a build is available, install **OpenCode Preview** from the source and pair it with your OpenCode server.
+3. To switch agents, turn on **Settings → Experimental → Composer → Agent Selection**. The picker appears next to the model selector in the chat composer.
+
+Moving from the local preview source? Install from the public source over the existing preview using the same AltStore account. Confirm that your pairing and settings survived before removing the local source.
+
+The preview does not use the official push relay or feedback service. Extensions may have limited functionality after AltStore re-signs the app.
+
+## Build locally
+
+Use a clean checkout pinned to an exact upstream commit, Xcode 27.2 with the iOS device SDK, and an unused build number. Install Metal Toolchain if it is missing:
 
 ```sh
-python3 update-source.py dist/OpenCode-Preview-3-8ef785cc.ipa \
-  https://your-host/preview "$(date -u +%FT%TZ)"
+xcodebuild -downloadComponent MetalToolchain
+./build-preview.sh /path/to/opencode-mobile 7
 ```
 
-Add that directory's `source.json` URL in **AltStore Classic → Sources**.
-Install build 3 from this catalog and pair it. Then stage build 4 with the same
-bundle ID and an incremented build number. Confirm AltStore shows **Update** and
-that pairing survives. The installer and the updater should use the same
-AltStore account and extension selection.
+The IPA and SHA-256 checksum go in `dist/`. AltStore signs the IPA with your account. To host a private source, serve the IPA and `opencode-preview.png` from an HTTPS directory, run `python3 update-source.py <ipa> <base-url> <ISO-8601-date>`, and publish the resulting `source.json` last.
 
-For this update test, you can rerun `build-preview.sh` with the same checkout
-and the next unused build number. Xcode can reuse the compiled app; packaging
-stamps a new version without changing the app's identity.
+## How public updates work
 
-## Before enabling scheduled publishing
+[GitHub Actions](.github/workflows/preview.yml) checks upstream `dev` daily at 03:23 UTC once `OPENCODE_IOS_BASE_SHA` is set to the verified migration commit. It builds only when the `ios/` tree or upstream license changes. Each IPA is published with its checksum and notices to GitHub Releases. The workflow verifies the downloaded IPA before updating the catalog on Pages. Previous versions keep their original URLs.
 
-Installation, manual updates, and updates from the local Classic source were
-verified on a real iPhone.
-
-[Publish OpenCode Preview](.github/workflows/preview.yml) is gated by the
-`OPENCODE_IOS_BASE_SHA` repository variable. Once Upstream iOS has migrated, set
-it to the verified migration commit on `anomalyco/opencode-mobile:dev` and
-select **GitHub Actions** as the repository's Pages publishing source. Leave
-the variable unset to disable app builds. A manual run can still publish an
-empty catalog on Pages while there are no public releases.
-
-The workflow checks `dev` every day at 03:23 UTC and accepts manual runs. It
-pins the exact upstream SHA, builds on the Xcode 27 Apple Silicon runner only
-when the `ios/` tree or root license changes, and starts the public catalog at
-build 7. Released binaries and their notices are on GitHub Releases. Pages
-hosts the catalog at `https://<owner>.github.io/<repository>/source.json`.
-The workflow verifies the published IPA's SHA‑256 before deploying the new
-catalog; a failed deployment can retry from the same release without building
-again. Previous builds keep their original URLs.
+For a different repository, set **Settings → Pages → Source → GitHub Actions** before running the workflow.
