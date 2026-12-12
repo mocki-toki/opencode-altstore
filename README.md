@@ -7,15 +7,12 @@ Unofficial preview builds of [OpenCode Mobile](https://github.com/anomalyco/open
 
 **[Add to AltStore](https://altstore.io/source/mocki-toki.github.io/opencode-altstore/source.json)** · **[Source JSON](https://mocki-toki.github.io/opencode-altstore/source.json)** · **[Releases](https://github.com/mocki-toki/opencode-altstore/releases)**
 
-> [!NOTE]
-> The public source can be added now. It will list OpenCode Preview after the first build ships from the [upstream iOS migration](https://github.com/anomalyco/opencode-mobile/pull/137).
-
 ## Install on iPhone
 
 Requires **iOS 26+**, **AltStore Classic**, and an OpenCode V2 server.
 
 1. Open **Add to AltStore** on your iPhone. You can also paste the **Source JSON** URL into **AltStore Classic → Sources → +**.
-2. Once a build is available, install **OpenCode Preview** from the source and pair it with your OpenCode server.
+2. Install **OpenCode Preview** from the source and pair it with your OpenCode server.
 3. To switch agents, turn on **Settings → Experimental → Composer → Agent Selection**. The picker appears next to the model selector in the chat composer.
 
 Moving from the local preview source? Install from the public source over the existing preview using the same AltStore account. Confirm that your pairing and settings survived before removing the local source.
